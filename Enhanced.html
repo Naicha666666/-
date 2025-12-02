@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI-Powered Math Quiz</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load D3.js for the visualization -->
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    
+    <!-- Load KaTeX for LaTeX rendering (CSS and JS) -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" crossorigin="anonymous">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" crossorigin="anonymous"
+            onload="document.dispatchEvent(new Event('DOMContentLoaded'));"></script>
+
+    <style>
+        /* Custom CSS for D3 elements */
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            color: #e0e0e0;
+        }
+
+        #container {
+            width: 100vw;
+            height: 100vh;
+        }
+
+        /* D3 Node Styling */
+        .node circle {
+            stroke: #fff;
+            stroke-width: 1.5px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .node:hover circle {
+            stroke: #ffd700;
+            stroke-width: 3px;
+        }
+        
+        /* New: Completed Node Styling */
+        .node.completed circle {
+            fill: #10b981 !important; /* Force completed color */
+            stroke: #064e3b;
+            stroke-width: 3px;
+        }
+
+        .node text {
+            font-size: 12px;
+            fill: #ccc;
+            pointer-events: none;
+            text-shadow: 1px 1px 2px #000;
+        }
+
+        .link {
+            stroke: #555;
+            stroke-opacity: 0.6;
+            stroke-width: 1.5px;
+        }
+
+        /* Category Colors */
+        .group-root { fill: #facc15; } /* Amber */
+        .group-algebra { fill: #ef4444; } /* Red */
+        .group-geometry { fill: #3b82f6; } /* Blue */
+        .group-number_theory { fill: #10b981; } /* Emerald */
+        .group-combinatorics { fill: #8b5cf6; } /* Violet */
+
+        /* Animation for loading state */
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.1);
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        /* KaTeX specific styling to handle display modes */
+        .problem-content .katex-display {
+            margin-top: 0.5em;
+            margin-bottom: 0.5em;
+            padding: 0.5em 0;
+            background-color: #1f2937; /* Gray-800 */
+            border-radius: 0.5rem;
+        }
+        
+        #info-panel {
+            position: absolute;
+            top: 1rem;
+            right: 1rem;
+            width: 96; /* Tailwind w-96 */
+            max-width: calc(100% - 2rem);
+            max-height: calc(100vh - 2rem); /* Set max height to viewport minus margins */
+            overflow-y: auto; /* Enable vertical scrolling */
+        }
+    </style>
+</head>
+<body class="font-sans">
+    <div id="container"></div>
+
+    <!-- Info Panel / Learning UI -->
+    <div id="info-panel" class="absolute top-4 right-4 w-96 max-w-full bg-gray-800/90 backdrop-blur-md border border-gray-700 rounded-xl shadow-2xl p-6 transition-all duration-300">
+        <h2 id="info-title" class="text-xl font-bold mb-2 text-white">Select a Topic</h2>
+        <p id="info-desc" class="text-gray-400 mb-4">Click on any concept node to start a 5-question mastery test (4/5 required).</p>
+
+        <!-- Loading State -->
+        <div id="loading-area" class="mt-4 border-t border-gray-700 pt-4 hidden">
+            <div class="flex items-center justify-center space-x-2 text-indigo-400 h-24">
+                <div class="spinner"></div>
+                <span id="loading-message">Generating 5 mastery problems...</span>
+            </div>
+        </div>
+
+        <!-- Quiz Section -->
+        <div id="quiz-view" class="mt-4 border-t border-gray-700 pt-4 hidden">
+            <h3 class="text-lg font-semibold text-indigo-400 mb-2">Mastery Test: <span id="quiz-topic-title"></span></h3>
+            <p id="completion-status-msg" class="text-sm font-medium text-center mb-3">Goal: 4/5 Correct (80%)</p>
+            
+            <p id="quiz-header" class="text-sm font-semibold text-gray-300 mb-3"></p>
+            <div id="current-problem" class="p-4 bg-gray-900 rounded-lg shadow-inner">
+                <p id="problem-difficulty" class="text-xs font-mono text-yellow-500 mb-2"></p>
+                <div id="quiz-problem-text" class="text-sm text-gray-300 problem-content mb-3"></div>
+                
+                <label for="quiz-user-answer" class="text-xs font-medium text-gray-400">Your Answer (Enter exact fraction, e.g., 1/2, or integer):</label>
+                <div class="flex space-x-2 mt-1">
+                    <input type="text" id="quiz-user-answer" placeholder="Enter number or fraction (e.g., 5 or 3/4)" class="flex-grow p-2 rounded-lg bg-gray-800 border border-gray-700 text-white focus:ring-indigo-500 focus:border-indigo-500">
+                    <button id="next-problem-button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 px-4 rounded-lg transition duration-150 shadow-md">
+                        Check & Next
+                    </button>
+                </div>
+                <!-- Feedback appears here -->
+                <p id="quiz-feedback" class="text-sm font-semibold mt-2"></p> 
+                
+                <!-- Solution section, now always shown after checking -->
+                <div id="quiz-solution-section" class="mt-3 hidden">
+                    <p class="text-xs font-semibold text-indigo-400">Solution and Explanation:</p>
+                    <div id="quiz-solution-text" class="text-xs text-gray-400 problem-content mt-1"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Results Section -->
+        <div id="results-view" class="mt-4 border-t border-gray-700 pt-4 hidden text-center">
+            <h3 class="text-2xl font-bold mb-3 text-indigo-400">Test Complete!</h3>
+            <div id="final-score-message" class="text-lg font-semibold text-white mb-2"></div>
+            <div id="result-summary" class="text-sm text-gray-400 mb-4"></div>
+            <button id="retake-button" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-lg transition duration-150 shadow-md mt-2">
+                Retake Test
+            </button>
+        </div>
+    </div>
+
+    <!-- Firebase SDK Modules (MUST be type="module") -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- GLOBAL STATE & FIREBASE SETUP ---
+        const apiKey = ""; 
+        const problemApiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=" + apiKey;
+        
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-math-app';
+        const PROGRESS_COLLECTION_NAME = 'concept_progress';
+        
+        let db = null;
+        let auth = null;
+        let userId = null;
+        let userProgress = {}; // { nodeId: { completed: true, score: 0.8 } }
+        let currentTopicId = null;
+        let quizProblems = [];
+        let currentProblemIndex = 0;
+        let correctAnswers = 0;
+        const passingPercentage = 0.8; // 80% (4 out of 5)
+
+        const initFirebase = async () => {
+            try {
+                const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+                if (firebaseConfig.apiKey !== 'dummy' && firebaseConfig.apiKey) {
+                    const app = initializeApp(firebaseConfig);
+                    db = getFirestore(app);
+                    auth = getAuth(app);
+                    setLogLevel('Debug');
+                    
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                    
+                    onAuthStateChanged(auth, (user) => {
+                        if (user) {
+                            userId = user.uid;
+                            loadUserProgress();
+                        }
+                    });
+                } else {
+                    console.error("Firebase is not configured. Progress tracking is disabled.");
+                }
+            } catch (error) {
+                console.error("Firebase initialization failed:", error);
+            }
+        };
+        initFirebase();
+        
+        const getUserProgressDocRef = (nodeId) => {
+            if (!db || !userId) return null;
+            // Private data path: /artifacts/{appId}/users/{userId}/concept_progress/{documentId}
+            return doc(db, `artifacts/${appId}/users/${userId}/${PROGRESS_COLLECTION_NAME}`, nodeId);
+        };
+
+        const loadUserProgress = () => {
+            if (!db || !userId) return;
+            
+            const progressCollectionRef = collection(db, `artifacts/${appId}/users/${userId}/${PROGRESS_COLLECTION_NAME}`);
+
+            onSnapshot(progressCollectionRef, (snapshot) => {
+                const newProgress = {};
+                snapshot.forEach(doc => {
+                    newProgress[doc.id] = doc.data();
+                });
+                userProgress = newProgress;
+                updateVisualization(); // Update D3 visuals when progress changes
+            }, (error) => {
+                console.error("Error listening to user progress:", error);
+            });
+        };
+
+        // --- UTILITY FUNCTIONS ---
+        const renderLatex = (elementId, latexString) => {
+            const element = document.getElementById(elementId);
+            // KaTeX only accepts LaTeX/Markdown math delimiters, so we need to clean the input slightly
+            // We use a simple regex to try and ensure all math content is wrapped in $...$ or $$...$$
+            let content = latexString.trim();
+            if (content.match(/^[a-zA-Z0-9\s.,;:'"\/]+$/)) {
+                // If it looks like plain text, use it as is
+                element.innerHTML = content;
+            } else {
+                // Otherwise, use auto-render on the potentially mixed content
+                element.innerHTML = content; 
+                if (typeof renderMathInElement !== 'undefined') {
+                    renderMathInElement(element, {
+                        delimiters: [
+                            {left: "$$", right: "$$", display: true},
+                            {left: "$", right: "$", display: false},
+                        ],
+                        throwOnError: false
+                    });
+                } else {
+                    console.warn("KaTeX auto-render not yet loaded.");
+                }
+            }
+        };
+        
+        const normalizeAnswer = (answerStr) => {
+            if (!answerStr) return "";
+            const str = String(answerStr).trim().toLowerCase().replace(/\\/g, ''); // Basic cleanup for LaTeX backslashes
+            
+            // 1. Check for simple fraction
+            if (str.includes('/')) {
+                const parts = str.split('/').map(p => p.trim());
+                if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) && parseFloat(parts[1]) !== 0) {
+                    return parseFloat(parts[0]) / parseFloat(parts[1]);
+                }
+            }
+            
+            // 2. Check for simple number (integer or decimal)
+            const num = parseFloat(str);
+            if (!isNaN(num)) {
+                return num;
+            }
+
+            // 3. Return original string if it's symbolic or complex
+            return str;
+        };
+
+        const compareAnswers = (userAnswer, expectedAnswer) => {
+            const userNormalized = normalizeAnswer(userAnswer);
+            const expectedNormalized = normalizeAnswer(expectedAnswer);
+            
+            // If both are numbers, compare with tolerance
+            if (typeof userNormalized === 'number' && typeof expectedNormalized === 'number') {
+                const tolerance = 1e-9;
+                return Math.abs(userNormalized - expectedNormalized) < tolerance;
+            }
+            
+            // Fallback: simple string comparison (for symbolic answers like $\pi$ or unparsed fractions)
+            // We only compare the string if the numerical conversion failed for at least one of them.
+            return String(userAnswer).trim().toLowerCase() === String(expectedAnswer).trim().toLowerCase();
+        };
+
+        const showView = (viewId) => {
+            ['quiz-view', 'results-view', 'loading-area'].forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+            document.getElementById(viewId).classList.remove('hidden');
+        };
+
+        // --- PROBLEM GENERATOR LOGIC ---
+        const fetchQuizData = async (topic) => {
+            showView('loading-area');
+            document.getElementById('loading-message').innerText = `Generating 5 mastery problems for "${topic}"...`;
+            
+            const userQuery = `Generate a test set of exactly 5 math competition problems focusing on the topic of "${topic}". The problems should range in difficulty: two Easy, two Medium, and one Hard. For each problem, provide a self-contained problem, a step-by-step solution, and the final answer.`;
+
+            // IMPORTANT: Updated system prompt to strictly enforce exact answers (integer or simplified fraction)
+            const systemPrompt = "You are a specialized math learning tool. You output only a valid JSON object. Use LaTeX formatting for all mathematical expressions (inline: $...$, display: $...$). Do NOT include the dollar signs ($) in the final 'answer' field. **Important:** All final 'answer' values must be the exact, simplified form (e.g., integer, simplified fraction like 1/2) and should NOT use approximate decimals unless the problem explicitly asks for rounding. The 'answer' field must be a simple string or number, NOT a LaTeX expression.";
+
+            const quizSchema = {
+                type: "OBJECT",
+                properties: {
+                    "problems": {
+                        "type": "ARRAY",
+                        "description": "A list of 5 math competition problems.",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "difficulty": { "type": "STRING", "description": "Difficulty: Easy, Medium, or Hard." },
+                                "problem": { "type": "STRING", "description": "The problem statement with LaTeX." },
+                                "solution": { "type": "STRING", "description": "The detailed step-by-step solution with LaTeX." },
+                                "answer": { "type": "STRING", "description": "The final numerical answer (integer or simplified fraction, e.g., '5' or '1/2')." }
+                            }
+                        }
+                    }
+                }
+            };
+            
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: quizSchema
+                }
+            };
+
+            let responseJson = null;
+            let attempts = 0;
+            const maxAttempts = 3;
+            while (attempts < maxAttempts) {
+                attempts++;
+                try {
+                    const response = await fetch(problemApiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    
+                    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+
+                    const result = await response.json();
+                    const jsonText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (jsonText) {
+                        responseJson = JSON.parse(jsonText);
+                        break;
+                    }
+                } catch (error) {
+                    if (attempts < maxAttempts) {
+                        await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempts) * 1000));
+                    } else {
+                        console.error("Quiz generation failed after maximum retries.", error);
+                    }
+                }
+            }
+
+            if (responseJson && responseJson.problems && responseJson.problems.length === 5) {
+                quizProblems = responseJson.problems;
+                startQuiz(topic);
+            } else {
+                document.getElementById('loading-message').innerText = "Failed to generate 5 problems. Please try again.";
+            }
+        };
+
+        // --- QUIZ FLOW LOGIC ---
+
+        const startQuiz = (topic) => {
+            if (quizProblems.length !== 5) {
+                console.error("Quiz data not fully available.");
+                return;
+            }
+            
+            currentProblemIndex = 0;
+            correctAnswers = 0;
+
+            document.getElementById('quiz-topic-title').innerText = topic;
+            
+            const statusMsgEl = document.getElementById('completion-status-msg');
+            const isCompleted = userProgress[currentTopicId] && userProgress[currentTopicId].completed;
+            
+            if (isCompleted) {
+                statusMsgEl.innerHTML = `<span class="text-green-400">✅ Mastered! Score: ${Math.round(userProgress[currentTopicId].score * 100)}%</span> (Retake)`;
+            } else {
+                statusMsgEl.innerHTML = `<span class="text-yellow-400">Goal: 4/5 Correct (80%)</span>`;
+            }
+
+            renderProblem();
+            showView('quiz-view');
+        };
+
+        const renderProblem = () => {
+            if (currentProblemIndex >= quizProblems.length) {
+                submitQuiz();
+                return;
+            }
+            
+            const problemData = quizProblems[currentProblemIndex];
+            const nextButton = document.getElementById('next-problem-button');
+            
+            document.getElementById('quiz-header').innerText = `Question ${currentProblemIndex + 1} of ${quizProblems.length} | Correct: ${correctAnswers}`;
+            document.getElementById('problem-difficulty').innerText = `Difficulty: ${problemData.difficulty}`;
+            renderLatex('quiz-problem-text', problemData.problem);
+            
+            // Reset fields and views
+            document.getElementById('quiz-user-answer').value = '';
+            document.getElementById('quiz-user-answer').disabled = false;
+            document.getElementById('quiz-feedback').innerHTML = '';
+            document.getElementById('quiz-solution-section').classList.add('hidden');
+            
+            // Set button back to "Check" state
+            nextButton.innerText = (currentProblemIndex === quizProblems.length - 1) ? "Check & Finish" : "Check & Next";
+            nextButton.onclick = checkAnswer;
+            nextButton.disabled = false;
+        };
+        
+        const checkAnswer = () => {
+            const userAnswer = document.getElementById('quiz-user-answer').value;
+            const problemData = quizProblems[currentProblemIndex];
+            const feedbackEl = document.getElementById('quiz-feedback');
+            const solutionSectionEl = document.getElementById('quiz-solution-section');
+            const nextButton = document.getElementById('next-problem-button');
+
+            if (!userAnswer) {
+                feedbackEl.innerHTML = `<span class="text-yellow-500">Please enter an answer.</span>`;
+                return;
+            }
+
+            const isCorrect = compareAnswers(userAnswer, problemData.answer);
+            
+            // 1. Give feedback
+            if (isCorrect) {
+                correctAnswers++;
+                feedbackEl.innerHTML = `<span class="text-green-500">✅ Correct! The final answer was: ${problemData.answer}</span>`;
+            } else {
+                feedbackEl.innerHTML = `<span class="text-red-500">❌ Incorrect. The correct final answer was: ${problemData.answer}</span>`;
+            }
+            
+            // 2. Show solution (Always)
+            renderLatex('quiz-solution-text', problemData.solution);
+            solutionSectionEl.classList.remove('hidden');
+
+            // 3. Disable input and set button for continuation
+            document.getElementById('quiz-user-answer').disabled = true;
+
+            // Set handler to continue to the next problem/results
+            nextButton.onclick = () => {
+                currentProblemIndex++;
+                renderProblem();
+            };
+            nextButton.innerText = (currentProblemIndex === quizProblems.length - 1) ? "View Results" : "Next Problem";
+            nextButton.classList.remove('bg-indigo-600');
+            nextButton.classList.add('bg-blue-600'); // Change color for 'Continue' mode
+        };
+
+        const submitQuiz = () => {
+            const totalProblems = quizProblems.length;
+            const score = correctAnswers / totalProblems;
+            const isPassing = correctAnswers >= 4; // Explicitly 4/5
+            const scoreMessageEl = document.getElementById('final-score-message');
+            const summaryEl = document.getElementById('result-summary');
+            
+            if (isPassing) {
+                scoreMessageEl.innerHTML = `🌟 Mastered! ${correctAnswers}/${totalProblems} Correct!`;
+                scoreMessageEl.classList.remove('text-red-400');
+                scoreMessageEl.classList.add('text-green-400');
+                summaryEl.innerHTML = `Congratulations! You scored ${Math.round(score * 100)}% and have unlocked this concept on the tree.`;
+                markNodeAsCompleted(currentTopicId, score);
+            } else {
+                scoreMessageEl.innerHTML = `📚 Not Mastered: ${correctAnswers}/${totalProblems} Correct.`;
+                scoreMessageEl.classList.remove('text-green-400');
+                scoreMessageEl.classList.add('text-red-400');
+                summaryEl.innerHTML = `You need 4/5 correct to master this concept. Keep practicing and retake the test!`;
+            }
+            
+            showView('results-view');
+        };
+        
+        const markNodeAsCompleted = async (nodeId, score) => {
+            if (!db || !userId) {
+                console.warn("Cannot save progress: User not authenticated.");
+                return;
+            }
+            try {
+                const docRef = getUserProgressDocRef(nodeId);
+                await setDoc(docRef, { 
+                    completed: true, 
+                    score: score, 
+                    completedAt: new Date().toISOString() 
+                }, { merge: true });
+            } catch (e) {
+                console.error("Error marking node as completed:", e);
+            }
+        };
+
+        // --- EVENT LISTENERS ---
+        // Note: The click handler for the next button is now dynamically set in renderProblem/checkAnswer.
+        document.getElementById("retake-button").addEventListener('click', () => {
+            if (currentTopicId) {
+                const nodeData = knowledgeData.nodes.find(n => n.id === currentTopicId);
+                if (nodeData) {
+                    // Re-fetch data to get a fresh set of 5 problems
+                    document.getElementById('next-problem-button').classList.remove('bg-blue-600');
+                    document.getElementById('next-problem-button').classList.add('bg-indigo-600');
+                    fetchQuizData(nodeData.label);
+                }
+            }
+        });
+
+
+        // --- D3 VISUALIZATION LOGIC (No changes needed here, keeping for completeness) ---
+
+        const knowledgeData = {
+            nodes: [
+                { id: "root", label: "Math Competition (AoPS)", group: "root", level: 0 },
+                { id: "alg_root", label: "Algebra (代数)", group: "algebra", level: 1 },
+                { id: "alg_basics", label: "Basics & Arithmetic", group: "algebra", level: 2 },
+                { id: "alg_eq_ineq", label: "Linear Eq & Inequalities", group: "algebra", level: 2 },
+                { id: "alg_ratios", label: "Ratios & Percents", group: "algebra", level: 2 },
+                { id: "alg_quadratics", label: "Quadratics", group: "algebra", level: 3 },
+                { id: "alg_polynomials", label: "Polynomials", group: "algebra", level: 3 },
+                { id: "alg_functions", label: "Functions", group: "algebra", level: 3 },
+                { id: "alg_complex", label: "Complex Numbers", group: "algebra", level: 4 },
+                { id: "alg_log_exp", label: "Logarithms & Exponents", group: "algebra", level: 4 },
+                { id: "alg_seq_ser", label: "Sequences & Series", group: "algebra", level: 4 },
+                { id: "alg_ineq_adv", label: "Advanced Inequalities", group: "algebra", level: 5 },
+                { id: "alg_func_eq", label: "Functional Equations", group: "algebra", level: 5 },
+                { id: "geo_root", label: "Geometry (几何)", group: "geometry", level: 1 },
+                { id: "geo_angles", label: "Angles & Lines", group: "geometry", level: 2 },
+                { id: "geo_triangles", label: "Triangles", group: "geometry", level: 2 },
+                { id: "geo_quads", label: "Quadrilaterals", group: "geometry", level: 2 },
+                { id: "geo_circles", label: "Circles", group: "geometry", level: 3 },
+                { id: "geo_area", label: "Area & Perimeter", group: "geometry", level: 3 },
+                { id: "geo_3d", label: "3D Geometry", group: "geometry", level: 3 },
+                { id: "geo_coord", label: "Coordinate Geometry", group: "geometry", level: 4 },
+                { id: "geo_trig", label: "Trigonometry", group: "geometry", level: 4 },
+                { id: "geo_transform", label: "Transformations", group: "geometry", level: 4 },
+                { id: "geo_vectors", label: "Vectors", group: "geometry", level: 5 },
+                { id: "geo_inversion", label: "Inversion", group: "geometry", level: 5 },
+                { id: "nt_root", label: "Number Theory (数论)", group: "number_theory", level: 1 },
+                { id: "nt_divisibility", label: "Divisibility & Primes", group: "number_theory", level: 2 },
+                { id: "nt_gcd_lcm", label: "GCD & LCM", group: "number_theory", level: 2 },
+                { id: "nt_modular", label: "Modular Arithmetic", group: "number_theory", level: 3 },
+                { id: "nt_bases", label: "Number Bases", group: "number_theory", level: 3 },
+                { id: "nt_diophantine", label: "Diophantine Equations", group: "number_theory", level: 4 },
+                { id: "nt_functions", label: "Arithmetic Functions", group: "number_theory", level: 4 },
+                { id: "nt_orders", label: "Orders & Primitive Roots", group: "number_theory", level: 5 },
+                { id: "nt_quadratic", label: "Quadratic Residues", group: "number_theory", level: 5 },
+                { id: "comb_root", label: "Combinatorics (组合)", group: "combinatorics", level: 1 },
+                { id: "comb_counting", label: "Basic Counting", group: "combinatorics", level: 2 },
+                { id: "comb_perm_comb", label: "Permutations & Combinations", group: "combinatorics", level: 2 },
+                { id: "comb_prob", label: "Probability", group: "combinatorics", level: 3 },
+                { id: "comb_pigeon", label: "Pigeonhole Principle", group: "combinatorics", level: 3 },
+                { id: "comb_inclusion", label: "Inclusion-Exclusion", group: "combinatorics", level: 3 },
+                { id: "comb_recursion", label: "Recursion", group: "combinatorics", level: 4 },
+                { id: "comb_gen_func", label: "Generating Functions", group: "combinatorics", level: 5 },
+                { id: "comb_graph", label: "Graph Theory", group: "combinatorics", level: 5 }
+            ],
+            links: [
+                { source: "root", target: "alg_root" }, { source: "root", target: "geo_root" },
+                { source: "root", target: "nt_root" }, { source: "root", target: "comb_root" },
+                { source: "alg_root", target: "alg_basics" }, { source: "alg_basics", target: "alg_eq_ineq" },
+                { source: "alg_basics", target: "alg_ratios" }, { source: "alg_eq_ineq", target: "alg_quadratics" },
+                { source: "alg_eq_ineq", target: "alg_polynomials" }, { source: "alg_quadratics", target: "alg_functions" },
+                { source: "alg_polynomials", target: "alg_complex" }, { source: "alg_functions", target: "alg_log_exp" },
+                { source: "alg_functions", target: "alg_seq_ser" }, { source: "alg_ineq_adv", target: "alg_func_eq" },
+                { source: "alg_seq_ser", target: "alg_ineq_adv" }, { source: "geo_root", target: "geo_angles" },
+                { source: "geo_angles", target: "geo_triangles" }, { source: "geo_angles", target: "geo_quads" },
+                { source: "geo_triangles", target: "geo_circles" }, { source: "geo_triangles", target: "geo_area" },
+                { source: "geo_triangles", target: "geo_trig" }, { source: "geo_area", target: "geo_3d" },
+                { source: "geo_coord", target: "geo_vectors" }, { source: "geo_circles", target: "geo_inversion" },
+                { source: "geo_transform", target: "geo_vectors" }, { source: "nt_root", target: "nt_divisibility" },
+                { source: "nt_divisibility", target: "nt_gcd_lcm" }, { source: "nt_gcd_lcm", target: "nt_modular" },
+                { source: "nt_modular", target: "nt_bases" }, { source: "nt_modular", target: "nt_diophantine" },
+                { source: "nt_diophantine", target: "nt_functions" }, { source: "nt_functions", target: "nt_orders" },
+                { source: "nt_orders", target: "nt_quadratic" }, { source: "comb_root", target: "comb_counting" },
+                { source: "comb_counting", target: "comb_perm_comb" }, { source: "comb_perm_comb", target: "comb_prob" },
+                { source: "comb_perm_comb", target: "comb_pigeon" }, { source: "comb_perm_comb", target: "comb_inclusion" },
+                { source: "comb_inclusion", target: "comb_recursion" }, { source: "comb_recursion", target: "comb_gen_func" },
+                { source: "comb_pigeon", target: "comb_graph" }, { source: "alg_seq_ser", target: "nt_functions" },
+                { source: "comb_perm_comb", target: "alg_polynomials" }, { source: "geo_coord", target: "alg_functions" },
+                { source: "geo_trig", target: "alg_complex" }, { source: "nt_modular", target: "comb_counting" },
+                { source: "alg_polynomials", target: "nt_root" }
+            ]
+        };
+
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+
+        const svg = d3.select("#container").append("svg")
+            .attr("width", width)
+            .attr("height", height)
+            .call(d3.zoom().on("zoom", (event) => {
+                g.attr("transform", event.transform);
+            }));
+
+        const g = svg.append("g");
+        let link, node; // Declare link and node globally for the updateVisualization function
+
+        const colorMap = {
+            "root": "#facc15",
+            "algebra": "#ef4444",
+            "geometry": "#3b82f6",
+            "number_theory": "#10b981",
+            "combinatorics": "#8b5cf6"
+        };
+
+        const simulation = d3.forceSimulation(knowledgeData.nodes)
+            .force("link", d3.forceLink(knowledgeData.links).id(d => d.id).distance(100))
+            .force("charge", d3.forceManyBody().strength(-400))
+            .force("center", d3.forceCenter(width / 2, height / 2))
+            .force("collide", d3.forceCollide().radius(40));
+
+        // Initial D3 rendering function
+        const initializeD3 = () => {
+             link = g.append("g")
+                .attr("class", "links")
+                .selectAll("line")
+                .data(knowledgeData.links)
+                .enter().append("line")
+                .attr("class", "link")
+                .attr("marker-end", "url(#arrow)");
+
+            svg.append("defs").selectAll("marker")
+                .data(["end"])
+                .enter().append("marker")
+                .attr("id", "arrow")
+                .attr("viewBox", "0 -5 10 10")
+                .attr("refX", 25)
+                .attr("refY", 0)
+                .attr("markerWidth", 6)
+                .attr("markerHeight", 6)
+                .attr("orient", "auto")
+                .append("path")
+                .attr("d", "M0,-5L10,0L0,5")
+                .attr("fill", "#555");
+
+            node = g.append("g")
+                .attr("class", "nodes")
+                .selectAll("g")
+                .data(knowledgeData.nodes)
+                .enter().append("g")
+                .attr("class", "node")
+                .call(d3.drag()
+                    .on("start", dragstarted)
+                    .on("drag", dragged)
+                    .on("end", dragended));
+
+            node.append("circle")
+                .attr("r", d => d.group === 'root' ? 15 : 10)
+                .attr("class", d => `group-${d.group}`)
+                .on("click", (event, d) => {
+                    showInfo(d);
+                    event.stopPropagation();
+                });
+
+            node.append("text")
+                .attr("dx", 15)
+                .attr("dy", ".35em")
+                .text(d => d.label);
+                
+            simulation.on("tick", () => {
+                link
+                    .attr("x1", d => d.source.x)
+                    .attr("y1", d => d.source.y)
+                    .attr("x2", d => d.target.x)
+                    .attr("y2", d => d.target.y);
+
+                node
+                    .attr("transform", d => `translate(${d.x},${d.y})`);
+            });
+            
+            updateVisualization(); // Apply initial visuals
+        };
+        
+        // Function to update node visuals based on userProgress
+        const updateVisualization = () => {
+            if (!node) return; // Wait for D3 initialization
+
+            node.attr("class", d => {
+                const isCompleted = userProgress[d.id] && userProgress[d.id].completed;
+                return `node group-${d.group} ${isCompleted ? 'completed' : ''}`;
+            });
+            
+            // Optionally update circle radius or color if needed
+            node.select('circle')
+                .attr("r", d => {
+                    const baseRadius = d.group === 'root' ? 15 : 10;
+                    const isCompleted = userProgress[d.id] && userProgress[d.id].completed;
+                    return isCompleted ? baseRadius + 3 : baseRadius;
+                });
+        };
+
+        function dragstarted(event, d) {
+            if (!event.active) simulation.alphaTarget(0.3).restart();
+            d.fx = d.x;
+            d.fy = d.y;
+        }
+
+        function dragged(event, d) {
+            d.fx = event.x;
+            d.fy = event.y;
+        }
+
+        function dragended(event, d) {
+            if (!event.active) simulation.alphaTarget(0);
+            d.fx = null;
+            d.fy = null;
+        }
+
+        function showInfo(d) {
+            const titleEl = document.getElementById("info-title");
+            const descEl = document.getElementById("info-desc");
+
+            // Update global state
+            currentTopicId = d.id;
+            
+            titleEl.innerText = d.label;
+            descEl.innerHTML = `
+                <strong class="text-indigo-400">Category:</strong> ${d.group.replace(/_/g, ' ').toUpperCase()}<br>
+                <strong class="text-indigo-400">Complexity Level:</strong> ${d.level}
+            `;
+            
+            // Fetch the quiz problems directly
+            fetchQuizData(d.label);
+
+            // Show the loading state while waiting for API
+            showView('loading-area'); 
+        }
+
+        window.addEventListener('resize', () => {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            svg.attr("width", w).attr("height", h);
+            simulation.force("center", d3.forceCenter(w / 2, h / 2));
+            simulation.alpha(0.3).restart();
+        });
+        
+        window.onload = initializeD3;
+    </script>
+</body>
+</html>
